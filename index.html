@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Minesweeper</title>
+<style>
+  :root { --cell: min(36px, calc((100vw - 24px) / 16), calc((100dvh - 100px) / 30)); }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; background: #1b1530; color: #fff;
+    font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center;
+    padding: 6px 4px; user-select: none; -webkit-user-select: none;
+    touch-action: manipulation; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+  }
+  h1 { margin: 4px 0 2px; font-size: 22px; }
+  p.sub { margin: 0 0 12px; opacity: .75; font-size: 14px; text-align: center; }
+  .bar { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; font-weight: 700; }
+  .bar span.box { background: #000; color: #ff4d4d; font-family: monospace; font-size: 22px; padding: 2px 10px; border-radius: 4px; min-width: 64px; text-align: center; }
+  button { font: inherit; font-weight: 700; padding: 6px 14px; border-radius: 6px; border: 0; background: #ffd23f; color: #222; cursor: pointer; }
+  button.on { background: #ff6b9d; color: #fff; }
+  .wrap { overflow: hidden; border-radius: 6px; box-shadow: 0 8px 40px #000a; }
+  #board { position: relative; width: calc(var(--cell) * 16); height: calc(var(--cell) * 30); background: #000; }
+  #picture { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #grid { position: absolute; inset: 0; display: grid;
+    grid-template-columns: repeat(16, var(--cell)); grid-template-rows: repeat(30, var(--cell)); }
+  .c { display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: calc(var(--cell) * .62);
+       font-family: system-ui, sans-serif; line-height: 1; cursor: pointer; }
+  .c.cov { background: linear-gradient(135deg, #8f86b8, #6c6396); border: 2px outset #b7afd9; transition: opacity .6s; }
+  .c.cov:hover { background: linear-gradient(135deg, #a69dcf, #8178ad); }
+  .c.open { cursor: default; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 6px #000; }
+  .c.boom { background: #c0392b !important; }
+  .c.mine { background: #3a3555; border: 2px inset #5a5380; }
+  .c.mine::after { content: "💣"; font-size: 18px; }
+  .c.flag::after { content: "🚩"; font-size: 17px; }
+  .c.wrongflag::after { content: "❌"; font-size: 16px; }
+  .n1{color:#5ac8ff}.n2{color:#5cff7a}.n3{color:#ff6b6b}.n4{color:#c28bff}
+  .n5{color:#ffb347}.n6{color:#4dffe0}.n7{color:#fff}.n8{color:#ccc}
+  #msg { min-height: 24px; margin-top: 8px; font-size: 18px; font-weight: 700; }
+  body.won .c.cov { opacity: 0; pointer-events: none; }
+  body.won .c.open { opacity: 0; transition: opacity .6s; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="board">
+      <canvas id="picture" width="512" height="960"></canvas>
+      <div id="grid"></div>
+    </div>
+  </div>
+  <div id="msg"></div>
+  <button id="new">New game</button>
+
+<script>
+// ---------- Settings ----------
+const COLS = 16, ROWS = 30;
+let MINES = 110;
+// To use your own picture instead of the drawn 6, put a file next to this one and set e.g. "six.png"
+const IMAGE_SRC = "";
+
+// ---------- Hidden picture ----------
+const canvas = document.getElementById("picture");
+const ctx = canvas.getContext("2d");
+function drawDefaultPicture() {
+  const W = canvas.width, H = canvas.height;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  const face = "900 1000px Georgia, 'Times New Roman', serif";
+  ctx.font = face;
+  const m = ctx.measureText("6");
+  const bw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+  const bh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+  const k = Math.min(W * 0.92 / bw, H * 0.92 / bh);
+  ctx.font = face.replace("1000px", (1000 * k) + "px");
+  const m2 = ctx.measureText("6");
+  const x = (W - (m2.actualBoundingBoxLeft + m2.actualBoundingBoxRight)) / 2 + m2.actualBoundingBoxLeft;
+  const y = (H - (m2.actualBoundingBoxAscent + m2.actualBoundingBoxDescent)) / 2 + m2.actualBoundingBoxAscent;
+  ctx.fillStyle = "#fff"; ctx.fillText("6", x, y);
+}
+if (IMAGE_SRC) {
+  const img = new Image();
+  img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  img.onerror = drawDefaultPicture;
+  img.src = IMAGE_SRC;
+} else drawDefaultPicture();
+
+// ---------- Solver (guarantees every board can be finished by logic alone) ----------
+function makeSolver(COLS, ROWS) {
+  const N = COLS * ROWS;
+  const nb = [];
+  for (let i = 0; i < N; i++) {
+    const r = (i / COLS) | 0, c = i % COLS, o = [];
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      const rr = r + dr, cc = c + dc;
+      if (rr >= 0 && rr < ROWS && cc >= 0 && cc < COLS) o.push(rr * COLS + cc);
+    }
+    nb.push(o);
+  }
+  // returns true if the board is solvable without guessing from the opening click `start`
+  function solvable(mine, num, start, maxFrontier) {
+    const st = new Int8Array(N); // 0 unknown, 1 opened, 2 known mine
+    let opened = 0, total = 0; for (let i = 0; i < N; i++) if (!mine[i]) total++;
+    const queue = [];
+    function open(i) {
+      if (st[i] !== 0) return;
+      st[i] = 1; opened++;
+      if (num[i] === 0) for (const n of nb[i]) open(n);
+    }
+    open(start);
+    for (let guard = 0; guard < 10000; guard++) {
+      if (opened === total) return true;
+      let progress = false;
+      // constraints
+      const cons = [];
+      for (let i = 0; i < N; i++) {
+        if (st[i] !== 1 || num[i] === 0) continue;
+        const unk = []; let f = 0;
+        for (const n of nb[i]) { if (st[n] === 0) unk.push(n); else if (st[n] === 2) f++; }
+        if (!unk.length) continue;
+        const rem = num[i] - f;
+        if (rem === 0) { for (const n of unk) open(n); progress = true; }
+        else if (rem === unk.length) { for (const n of unk) st[n] = 2; progress = true; }
+        else cons.push({ unk, rem });
+      }
+      if (progress) continue;
+      // subset rule
+      for (let a = 0; a < cons.length && !progress; a++) for (let b = 0; b < cons.length && !progress; b++) {
+        if (a === b) continue;
+        const A = cons[a], B = cons[b];
+        if (A.unk.length >= B.unk.length) continue;
+        const sb = new Set(B.unk);
+        if (!A.unk.every(x => sb.has(x))) continue;
+        const sa = new Set(A.unk);
+        const diff = B.unk.filter(x => !sa.has(x)), dr = B.rem - A.rem;
+        if (dr === 0) { for (const x of diff) open(x); progress = true; }
+        else if (dr === diff.length) { for (const x of diff) st[x] = 2; progress = true; }
+      }
+      if (progress) continue;
+      // exhaustive enumeration per connected frontier component
+      // union-find on constraints sharing cells
+      const par = cons.map((_, i) => i);
+      const find = x => par[x] === x ? x : (par[x] = find(par[x]));
+      const owner = new Map();
+      cons.forEach((c, i) => c.unk.forEach(x => { if (owner.has(x)) par[find(i)] = find(owner.get(x)); else owner.set(x, i); }));
+      const groups = new Map();
+      cons.forEach((c, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(c); });
+      for (const g of groups.values()) {
+        const cells = [...new Set(g.flatMap(c => c.unk))];
+        if (cells.length > maxFrontier) continue;
+        const pos = new Map(cells.map((x, i) => [x, i]));
+        const cs = g.map(c => ({ idx: c.unk.map(x => pos.get(x)), rem: c.rem }));
+        const byCell = cells.map(() => []);
+        cs.forEach((c, ci) => c.idx.forEach(x => byCell[x].push(ci)));
+        const val = new Int8Array(cells.length).fill(-1);
+        const left = cs.map(c => c.idx.length), need = cs.map(c => c.rem);
+        const canBeMine = new Uint8Array(cells.length), canBeSafe = new Uint8Array(cells.length);
+        let sols = 0, budget = 200000;
+        (function rec(k) {
+          if (budget-- < 0) return;
+          if (k === cells.length) {
+            sols++;
+            for (let i = 0; i < cells.length; i++) val[i] ? canBeMine[i] = 1 : canBeSafe[i] = 1;
+            return;
+          }
+          for (const v of [0, 1]) {
+            let ok = true;
+            for (const ci of byCell[k]) { left[ci]--; need[ci] -= v; if (need[ci] < 0 || need[ci] > left[ci]) ok = false; }
+            if (ok) { val[k] = v; rec(k + 1); }
+            for (const ci of byCell[k]) { left[ci]++; need[ci] += v; }
+          }
+        })(0);
+        if (budget < 0 || !sols) continue;
+        for (let i = 0; i < cells.length; i++) {
+          if (!canBeMine[i]) { open(cells[i]); progress = true; }
+          else if (!canBeSafe[i]) { st[cells[i]] = 2; progress = true; }
+        }
+      }
+      if (!progress) return false;
+    }
+    return false;
+  }
+  return { solvable, nb };
+}
+
+// ---------- Game ----------
+const gridEl = document.getElementById("grid");
+const msgEl = document.getElementById("msg");
+let cells, mine, num, state, started, over, flags, opened, timer, secs;
+// state: 0 covered, 1 open, 2 flag
+
+const idx = (r, c) => r * COLS + c;
+function neighbors(i) {
+  const r = (i / COLS) | 0, c = i % COLS, out = [];
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue;
+    const rr = r + dr, cc = c + dc;
+    if (rr >= 0 && rr < ROWS && cc >= 0 && cc < COLS) out.push(idx(rr, cc));
+  }
+  return out;
+}
+
+function init() {
+  clearInterval(timer);
+  document.body.classList.remove("won");
+  gridEl.innerHTML = ""; cells = [];
+  mine = new Array(ROWS * COLS).fill(false);
+  num = new Array(ROWS * COLS).fill(0);
+  state = new Array(ROWS * COLS).fill(0);
+  started = over = false; flags = 0; opened = 0; secs = 0;
+  msgEl.textContent = ""; updateHud();
+  for (let i = 0; i < ROWS * COLS; i++) {
+    const d = document.createElement("div");
+    d.className = "c cov";
+    d.addEventListener("pointerdown", e => pdown(e, i));
+    d.addEventListener("pointerup", e => pup(e, i));
+    d.addEventListener("pointercancel", () => clearTimeout(lp));
+    d.addEventListener("pointerleave", () => clearTimeout(lp));
+    d.addEventListener("contextmenu", e => e.preventDefault());
+    gridEl.appendChild(d); cells.push(d);
+  }
+}
+
+function placeMines(safe) {
+  // The first click and its neighbours are safe (guaranteed opening). Then keep generating
+  // boards until one can be fully solved by pure logic, with no guessing needed.
+  const solver = makeSolver(COLS, ROWS);
+  const banned = new Set([safe, ...neighbors(safe)]);
+  const pool = [];
+  for (let i = 0; i < ROWS * COLS; i++) if (!banned.has(i)) pool.push(i);
+  for (let tries = 1; ; tries++) {
+    if (tries % 60000 === 0) MINES--;            // practically never happens; safety valve
+    mine.fill(false);
+    for (let k = 0; k < MINES; k++) {
+      const j = k + Math.floor(Math.random() * (pool.length - k));
+      [pool[k], pool[j]] = [pool[j], pool[k]];
+      mine[pool[k]] = true;
+    }
+    for (let i = 0; i < ROWS * COLS; i++) num[i] = neighbors(i).filter(n => mine[n]).length;
+    if (solver.solvable(mine, num, safe, 40)) break;
+  }
+  updateHud();
+}
+
+// Touch: tap = reveal, long-press = flag. Mouse: left = reveal, right = flag.
+let lp = 0, longFired = false;
+function pdown(e, i) {
+  if (over) return;
+  longFired = false;
+  if (e.pointerType === "mouse") return e.button === 2 ? toggleFlag(i) : null;
+  clearTimeout(lp);
+  lp = setTimeout(() => {
+    longFired = true;
+    if (state[i] !== 1) toggleFlag(i);
+    if (navigator.vibrate) navigator.vibrate(30);
+  }, 350);
+}
+function pup(e, i) {
+  clearTimeout(lp);
+  if (over || longFired) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  onPress({ button: 0, preventDefault() {} }, i);
+}
+
+function onPress(e, i) {
+  if (over) return;
+  e.preventDefault();
+  if (e.button === 2) return toggleFlag(i);
+  if (e.button !== 0) return;
+  if (state[i] === 1) return chord(i);
+  if (state[i] === 2) return;
+  if (!started) {
+    started = true; placeMines(i);
+  }
+  reveal(i);
+}
+
+function toggleFlag(i) {
+  if (state[i] === 1) return;
+  state[i] = state[i] === 2 ? 0 : 2;
+  flags += state[i] === 2 ? 1 : -1;
+  cells[i].classList.toggle("flag", state[i] === 2);
+  updateHud();
+}
+
+function chord(i) {
+  if (!num[i]) return;
+  const nb = neighbors(i);
+  if (nb.filter(n => state[n] === 2).length !== num[i]) return;
+  for (const n of nb) if (state[n] === 0) reveal(n);
+}
+
+function reveal(start) {
+  const stack = [start];
+  while (stack.length && !over) {
+    const i = stack.pop();
+    if (state[i] !== 0) continue;
+    if (mine[i]) return lose(i);
+    state[i] = 1; opened++;
+    const el = cells[i];
+    el.className = "c open" + (num[i] ? " n" + num[i] : "");
+    el.textContent = num[i] || "";
+    if (!num[i]) for (const n of neighbors(i)) if (state[n] === 0) stack.push(n);
+  }
+  if (!over && opened === ROWS * COLS - MINES) win();
+}
+
+function lose(hit) {
+  over = true; clearInterval(timer);
+  for (let i = 0; i < ROWS * COLS; i++) {
+    if (mine[i] && state[i] !== 2) cells[i].className = "c open mine" + (i === hit ? " boom" : "");
+    else if (!mine[i] && state[i] === 2) cells[i].className = "c open wrongflag";
+  }
+  msgEl.textContent = "💥 Boom! Hit “New game” and try again.";
+}
+
+function win() {
+  over = true; clearInterval(timer);
+  flags = MINES; updateHud();
+  document.body.classList.add("won");
+}
+
+function updateHud() {}
+
+document.getElementById("new").onclick = init;
+init();
+</script>
+</body>
+</html>
