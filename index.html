@@ -311,7 +311,6 @@ function lose(hit) {
     if (mine[i] && state[i] !== 2) cells[i].className = "c open mine" + (i === hit ? " boom" : "");
     else if (!mine[i] && state[i] === 2) cells[i].className = "c open wrongflag";
   }
-  msgEl.textContent = "💥 Boom! Hit “New game” and try again.";
 }
 
 function win() {
