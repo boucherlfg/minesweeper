@@ -55,7 +55,7 @@
 // ---------- Settings ----------
 const COLS = 16, ROWS = 30;
 let MINES = 110;
-// To use your own picture instead of the drawn 6, put a file next to this one and set e.g. "six.png"
+// To use your own picture instead of the drawn seven-segment 6, put a file next to this one and set e.g. "six.png"
 const IMAGE_SRC = "";
 
 // ---------- Hidden picture ----------
@@ -64,18 +64,27 @@ const ctx = canvas.getContext("2d");
 function drawDefaultPicture() {
   const W = canvas.width, H = canvas.height;
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-  const face = "900 1000px Georgia, 'Times New Roman', serif";
-  ctx.font = face;
-  const m = ctx.measureText("6");
-  const bw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
-  const bh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
-  const k = Math.min(W * 0.92 / bw, H * 0.92 / bh);
-  ctx.font = face.replace("1000px", (1000 * k) + "px");
-  const m2 = ctx.measureText("6");
-  const x = (W - (m2.actualBoundingBoxLeft + m2.actualBoundingBoxRight)) / 2 + m2.actualBoundingBoxLeft;
-  const y = (H - (m2.actualBoundingBoxAscent + m2.actualBoundingBoxDescent)) / 2 + m2.actualBoundingBoxAscent;
-  ctx.fillStyle = "#fff"; ctx.fillText("6", x, y);
+  // Seven-segment "6": segments a (top), f, g (middle), e, c, d (bottom)
+  const mx = W * 0.1, my = H * 0.06;
+  const L = mx, R = W - mx, T = my, B = H - my, M = H / 2;
+  const t = (R - L) * 0.17, h = t / 2, gap = 14, vgap = h + 6;
+  ctx.fillStyle = "#fff";
+  function hseg(y) { // horizontal hexagon centered on y
+    ctx.beginPath();
+    ctx.moveTo(L + gap, y); ctx.lineTo(L + gap + h, y - h); ctx.lineTo(R - gap - h, y - h);
+    ctx.lineTo(R - gap, y); ctx.lineTo(R - gap - h, y + h); ctx.lineTo(L + gap + h, y + h);
+    ctx.closePath(); ctx.fill();
+  }
+  function vseg(x, y1, y2) { // vertical hexagon centered on x
+    ctx.beginPath();
+    ctx.moveTo(x, y1 + vgap); ctx.lineTo(x + h, y1 + vgap + h); ctx.lineTo(x + h, y2 - vgap - h);
+    ctx.lineTo(x, y2 - vgap); ctx.lineTo(x - h, y2 - vgap - h); ctx.lineTo(x - h, y1 + vgap + h);
+    ctx.closePath(); ctx.fill();
+  }
+  hseg(T + h); hseg(M); hseg(B - h);
+  vseg(L + h, T + h, M);      // upper left
+  vseg(L + h, M, B - h);      // lower left
+  vseg(R - h, M, B - h);      // lower right
 }
 if (IMAGE_SRC) {
   const img = new Image();
