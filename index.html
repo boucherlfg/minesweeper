@@ -19,8 +19,7 @@
   .bar span.box { background: #000; color: #ff4d4d; font-family: monospace; font-size: 22px; padding: 2px 10px; border-radius: 4px; min-width: 64px; text-align: center; }
   button { font: inherit; font-weight: 700; padding: 6px 14px; border-radius: 6px; border: 0; background: #ffd23f; color: #222; cursor: pointer; }
   button.on { background: #ff6b9d; color: #fff; }
-  .wrap { overflow: auto; max-width: 100%; max-height: calc(100dvh - 100px); touch-action: pan-x pan-y; scrollbar-width: none; overscroll-behavior: contain; border-radius: 6px; box-shadow: 0 8px 40px #000a; }
-  .wrap::-webkit-scrollbar { display: none; }
+  .wrap { overflow: hidden; max-width: 100%; max-height: calc(100dvh - 100px); touch-action: none; border-radius: 6px; box-shadow: 0 8px 40px #000a; }
   #board { flex: none; position: relative; width: calc(var(--cell) * 16); height: calc(var(--cell) * 30); background: #000; }
   #picture { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #grid { position: absolute; inset: 0; display: grid;
@@ -224,7 +223,7 @@ function init() {
     d.className = "c cov";
     d.addEventListener("pointerdown", e => pdown(e, i));
     d.addEventListener("pointerup", e => pup(e, i));
-    d.addEventListener("pointercancel", e => { clearTimeout(lp); touchEnd(e); });
+    d.addEventListener("pointercancel", () => clearTimeout(lp));
     d.addEventListener("pointerleave", () => clearTimeout(lp));
     d.addEventListener("contextmenu", e => e.preventDefault());
     gridEl.appendChild(d); cells.push(d);
@@ -253,24 +252,23 @@ function placeMines(safe) {
 }
 
 // Touch: tap = reveal, long-press = flag. Mouse: left = reveal, right = flag.
-let lp = 0, longFired = false, pinching = false;
-const activeTouches = new Set();
-const buzz = p => { if (navigator.vibrate) navigator.vibrate(p); };
-function touchEnd(e) {
-  if (e.pointerType !== "touch") return;
-  activeTouches.delete(e.pointerId);
-  if (!activeTouches.size) setTimeout(() => { if (!activeTouches.size) pinching = false; }, 0);
-}
+let lp = 0, longFired = false, suppress = false;
+// Haptics: Vibration API on Android; on iOS 17.4+ a hidden "switch" checkbox gives a tick when toggled by a tap.
+const hap = document.createElement("label");
+hap.style.cssText = "position:fixed;left:-100px;top:0;opacity:0;pointer-events:none";
+hap.innerHTML = '<input type="checkbox" switch>';
+document.body.appendChild(hap);
+const buzz = p => {
+  if (navigator.vibrate) navigator.vibrate(p);
+  else hap.click();
+};
 function pdown(e, i) {
-  if (e.pointerType === "touch") {
-    activeTouches.add(e.pointerId);
-    if (activeTouches.size > 1) { pinching = true; clearTimeout(lp); return; }
-  }
+  if (suppress) return;
   if (over) return;
   longFired = false;
   if (e.pointerType === "mouse") return e.button === 2 ? toggleFlag(i) : null;
   clearTimeout(lp);
-  buzz(10);                                      // haptic tick on press
+  buzz(25);                                      // haptic tick on press
   lp = setTimeout(() => {
     longFired = true;
     if (state[i] !== 1) toggleFlag(i);
@@ -278,9 +276,7 @@ function pdown(e, i) {
 }
 function pup(e, i) {
   clearTimeout(lp);
-  const wasPinching = pinching;
-  touchEnd(e);
-  if (wasPinching || over || longFired) return;
+  if (suppress || over || longFired) return;
   if (e.pointerType === "mouse" && e.button !== 0) return;
   onPress({ button: 0, preventDefault() {} }, i);
 }
@@ -303,7 +299,7 @@ function toggleFlag(i) {
   state[i] = state[i] === 2 ? 0 : 2;
   flags += state[i] === 2 ? 1 : -1;
   cells[i].classList.toggle("flag", state[i] === 2);
-  if (state[i] === 2) buzz([25, 40, 25]);        // haptic double-pulse when a flag is placed
+  if (state[i] === 2) buzz([40, 50, 40]);        // haptic double-pulse when a flag is placed
   updateHud();
 }
 
@@ -345,31 +341,56 @@ function win() {
 
 function updateHud() {}
 
-// ---------- Pinch to zoom ----------
+// ---------- Pinch to zoom + one-finger pan (pointer events; the board has touch-action: none) ----------
 const wrapEl = document.querySelector(".wrap");
-let pinch = null;
-const tdist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-wrapEl.addEventListener("touchstart", e => {
-  if (e.touches.length === 2) {
-    clearTimeout(lp);
-    pinch = { d: tdist(e.touches), z: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--zoom")) || 1 };
-  }
-}, { passive: true });
-wrapEl.addEventListener("touchmove", e => {
-  if (!pinch || e.touches.length !== 2) return;
-  e.preventDefault();
-  const old = parseFloat(document.documentElement.style.getPropertyValue("--zoom")) || 1;
-  const z = Math.min(3, Math.max(1, pinch.z * tdist(e.touches) / pinch.d));
-  const r = wrapEl.getBoundingClientRect();
-  const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
-  const my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+const rootEl = document.documentElement;
+const ptrs = new Map();
+let pinchStart = null, dragStart = null, zoom = 1;
+const pdist = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+function setZoom(z, mx, my) {            // mx,my: focal point in wrap coordinates
+  z = Math.min(3, Math.max(1, z));
   const px = wrapEl.scrollLeft + mx, py = wrapEl.scrollTop + my;
-  document.documentElement.style.setProperty("--zoom", z);
-  wrapEl.scrollLeft = px * z / old - mx;
-  wrapEl.scrollTop = py * z / old - my;
-}, { passive: false });
-wrapEl.addEventListener("touchend", e => { if (e.touches.length < 2) pinch = null; });
-wrapEl.addEventListener("touchcancel", () => { pinch = null; });
+  rootEl.style.setProperty("--zoom", z);
+  wrapEl.scrollLeft = px * z / zoom - mx;
+  wrapEl.scrollTop = py * z / zoom - my;
+  zoom = z;
+}
+wrapEl.addEventListener("pointerdown", e => {
+  if (e.pointerType !== "touch") return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) {
+    suppress = false;
+    dragStart = { x: e.clientX, y: e.clientY, sl: wrapEl.scrollLeft, st: wrapEl.scrollTop };
+  } else if (ptrs.size === 2) {
+    suppress = true; clearTimeout(lp); dragStart = null;
+    pinchStart = { d: pdist(), z: zoom };
+  }
+}, true);
+wrapEl.addEventListener("pointermove", e => {
+  const p = ptrs.get(e.pointerId);
+  if (!p) return;
+  p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size === 2 && pinchStart) {
+    const [a, b] = [...ptrs.values()], r = wrapEl.getBoundingClientRect();
+    setZoom(pinchStart.z * pdist() / pinchStart.d, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+  } else if (ptrs.size === 1 && dragStart) {
+    const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
+    if (!suppress && Math.hypot(dx, dy) > 10) { suppress = true; clearTimeout(lp); }
+    if (suppress) { wrapEl.scrollLeft = dragStart.sl - dx; wrapEl.scrollTop = dragStart.st - dy; }
+  }
+});
+function ptrEnd(e) {
+  if (!ptrs.delete(e.pointerId)) return;
+  pinchStart = null;
+  if (ptrs.size === 1) {                 // continue as a pan from the remaining finger
+    const [q] = [...ptrs.values()];
+    dragStart = { x: q.x, y: q.y, sl: wrapEl.scrollLeft, st: wrapEl.scrollTop };
+  } else dragStart = null;
+  if (!ptrs.size) suppress = false;
+}
+wrapEl.addEventListener("pointerup", ptrEnd);
+wrapEl.addEventListener("pointercancel", ptrEnd);
+for (const t of ["gesturestart", "gesturechange"]) document.addEventListener(t, e => e.preventDefault());  // iOS Safari page zoom
 
 document.getElementById("new").onclick = init;
 init();
