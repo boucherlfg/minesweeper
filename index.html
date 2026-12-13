@@ -32,7 +32,20 @@
   .c.boom { background: #c0392b !important; }
   .c.mine { background: #3a3555; border: 2px inset #5a5380; }
   .c.mine::after { content: "💣"; font-size: 18px; }
-  .c.flag::after { content: "🚩"; font-size: 17px; }
+  .c.flag::after { content: "🚩"; font-size: 17px; animation: flagpop .45s cubic-bezier(.2,1.6,.4,1); }
+  .c.flag { box-shadow: inset 0 0 0 2px #ff6b9d, 0 0 10px #ff6b9d; }
+  @keyframes flagpop { 0% { transform: scale(0) rotate(-40deg); } 100% { transform: scale(1) rotate(0); } }
+  /* burst around a cell when a flag is placed/removed, large enough to show around a finger */
+  .fx { position: absolute; width: var(--cell); height: var(--cell); pointer-events: none; z-index: 5; }
+  .fx i { position: absolute; inset: 0; border-radius: 50%; border: 4px solid #ff6b9d; box-shadow: 0 0 16px #ff6b9d, inset 0 0 12px #ff6b9d;
+          animation: ring .7s ease-out forwards; }
+  .fx i:nth-child(2) { animation-delay: .12s; border-color: #ffd23f; box-shadow: 0 0 16px #ffd23f; }
+  .fx.off i { border-color: #aaa; box-shadow: 0 0 10px #aaa; }
+  .fx.off i:nth-child(2) { display: none; }
+  .fx b { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: #ffd23f;
+          animation: spark .6s ease-out forwards; transform: rotate(var(--a)) translateX(0); }
+  @keyframes ring { 0% { transform: scale(.6); opacity: 1; } 100% { transform: scale(7); opacity: 0; } }
+  @keyframes spark { 0% { transform: rotate(var(--a)) translateX(0); opacity: 1; } 100% { transform: rotate(var(--a)) translateX(calc(var(--cell) * 4)); opacity: 0; } }
   .c.wrongflag::after { content: "❌"; font-size: 16px; }
   .n1{color:#5ac8ff}.n2{color:#5cff7a}.n3{color:#ff6b6b}.n4{color:#c28bff}
   .n5{color:#ffb347}.n6{color:#4dffe0}.n7{color:#fff}.n8{color:#ccc}
@@ -300,7 +313,18 @@ function toggleFlag(i) {
   flags += state[i] === 2 ? 1 : -1;
   cells[i].classList.toggle("flag", state[i] === 2);
   if (state[i] === 2) buzz([40, 50, 40]);        // haptic double-pulse when a flag is placed
+  flagFx(i, state[i] === 2);
   updateHud();
+}
+
+function flagFx(i, placed) {
+  const fx = document.createElement("div");
+  fx.className = "fx" + (placed ? "" : " off");
+  fx.style.left = "calc(var(--cell) * " + (i % COLS) + ")";
+  fx.style.top = "calc(var(--cell) * " + ((i / COLS) | 0) + ")";
+  fx.innerHTML = "<i></i><i></i>" + (placed ? Array.from({ length: 8 }, (_, k) => '<b style="--a:' + k * 45 + 'deg"></b>').join("") : "");
+  document.getElementById("board").appendChild(fx);
+  setTimeout(() => fx.remove(), 900);
 }
 
 function chord(i) {
